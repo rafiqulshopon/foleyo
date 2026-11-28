@@ -90,6 +90,8 @@ export function Header() {
     course,
     currentLesson,
     progress,
+    settledProgress,
+    etaPaceSeconds,
     autoplay,
     sidebarOpen,
     toggleAutoplay,
@@ -114,13 +116,13 @@ export function Header() {
     progress,
     visibleLessons.map((l) => l.id)
   );
-  const watchStats = computeWatchTimeStats(course, progress, lessonDurations);
+  const watchStats = computeWatchTimeStats(course, settledProgress, lessonDurations);
   const currentModule = course?.modules.find(
     (m) => m.id === currentLesson?.moduleId
   );
   const moduleWatchStats = computeModuleWatchTimeStats(
     currentModule,
-    progress,
+    settledProgress,
     lessonDurations,
     overrides.hidden
   );
@@ -128,17 +130,19 @@ export function Header() {
     () => computeWatchStreakStats(watchHistory),
     [watchHistory]
   );
+  // Recalculate ETA only when settled remaining time, snapshotted pace (on video
+  // end / new video start), or the user's daily goal changes — never live mid-video.
   const eta = useMemo(
     () =>
       estimateFinishDate(
         watchStats.remainingSeconds,
-        streakStats.averageDailySeconds,
-        streakStats.dailyGoalMinutes
+        etaPaceSeconds,
+        watchHistory.dailyGoalMinutes
       ),
     [
       watchStats.remainingSeconds,
-      streakStats.averageDailySeconds,
-      streakStats.dailyGoalMinutes,
+      etaPaceSeconds,
+      watchHistory.dailyGoalMinutes,
     ]
   );
 

@@ -101,6 +101,7 @@ export function VideoPlayer() {
     videoFile,
     audioTracks,
     progress,
+    settledProgress,
     markComplete,
     updatePosition,
     onVideoEnded,
@@ -784,6 +785,10 @@ export function VideoPlayer() {
       playerRef.current.play().catch(() => {});
       return;
     }
+    if (accumulatedWatchRef.current >= 1) {
+      recordWatchSeconds(accumulatedWatchRef.current);
+      accumulatedWatchRef.current = 0;
+    }
     onVideoEnded();
   }, [loop, onVideoEnded]);
 
@@ -876,7 +881,7 @@ export function VideoPlayer() {
   );
   const moduleWatchStats = computeModuleWatchTimeStats(
     currentModule,
-    progress,
+    settledProgress,
     lessonDurations,
     lessonOverrides.hidden,
   );

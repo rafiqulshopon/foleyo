@@ -160,6 +160,7 @@ function ModuleItem({
     selectLesson,
     openResource,
     progress,
+    settledProgress,
     markComplete,
     setModuleComplete,
     hideLesson,
@@ -181,7 +182,7 @@ function ModuleItem({
   );
   const moduleWatchStats = computeModuleWatchTimeStats(
     module,
-    progress,
+    settledProgress,
     lessonDurations,
     overrides.hidden
   );

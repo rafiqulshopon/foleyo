@@ -39,6 +39,10 @@ import {
   resetCourseProgress,
 } from '@/app/lib/progress-store';
 import {
+  computeWatchStreakStats,
+  readWatchHistory,
+} from '@/app/lib/watch-history';
+import {
   readLessonOverrides,
   getVisibleLessons,
   setLessonHidden,
@@ -94,6 +98,14 @@ interface CourseContextType {
   subtitleTracks: SubtitleTrack[];
   chapters: LessonChapters | null;
   progress: CourseProgress;
+  /**
+   * Snapshot of `progress` that updates only on course load, lesson start,
+   * video end, and explicit completion/reset actions — never on live playback
+   * position ticks — so remaining time & ETA stay calm while watching.
+   */
+  settledProgress: CourseProgress;
+  /** Daily watch-pace average snapshotted at the same calm boundaries for ETA. */
+  etaPaceSeconds: number;
   autoplay: boolean;
   autoAdvance: AutoAdvance | null;
   pendingSeek: PendingSeek | null;
@@ -214,6 +226,35 @@ export function CourseProvider({ children }: { children: ReactNode }) {
   const [activeResource, setActiveResource] = useState<CourseResource | null>(null);
   const [progress, setProgress] = useState<CourseProgress>(
     createEmptyProgress('')
+  );
+  const [settledProgress, setSettledProgress] = useState<CourseProgress>(
+    createEmptyProgress('')
+  );
+  const [etaPaceSeconds, setEtaPaceSeconds] = useState<number>(0);
+  const latestProgressRef = useRef<CourseProgress>(progress);
+
+  useEffect(() => {
+    latestProgressRef.current = progress;
+  }, [progress]);
+
+  const commitSettledProgress = useCallback(
+    (
+      nextOrUpdater:
+        | CourseProgress
+        | ((prev: CourseProgress) => CourseProgress)
+    ) => {
+      const next =
+        typeof nextOrUpdater === 'function'
+          ? nextOrUpdater(latestProgressRef.current)
+          : nextOrUpdater;
+      latestProgressRef.current = next;
+      setProgress(next);
+      setSettledProgress(next);
+      setEtaPaceSeconds(
+        computeWatchStreakStats(readWatchHistory()).averageDailySeconds
+      );
+    },
+    []
   );
   const [autoplay, setAutoplay] = useState(true);
   const [autoAdvance, setAutoAdvance] = useState<AutoAdvance | null>(null);
@@ -409,7 +450,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
         );
       }
 
-      setProgress(courseProgress);
+      commitSettledProgress(courseProgress);
 
       // Resume last lesson or start from first visible lesson
       const allLessons = parsedCourse.modules.flatMap((m) => m.lessons);
@@ -493,7 +534,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
 
       setCourse(parsedCourse);
     },
-    [loadVideo, showVideo, resetVideo]
+    [loadVideo, showVideo, resetVideo, commitSettledProgress]
   );
 
   // Open folder picker
@@ -640,6 +681,10 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       }
 
       try {
+        if (saveTimeoutRef.current) {
+          clearTimeout(saveTimeoutRef.current);
+          saveTimeoutRef.current = null;
+        }
         if (getLessonKind(lesson) === 'video') {
           const url = await loadVideo(lesson);
           if (!url) return;
@@ -648,13 +693,13 @@ export function CourseProvider({ children }: { children: ReactNode }) {
           resetVideo();
         }
         setCurrentLesson(lesson);
-        setProgress((prev) => updateLessonProgress(prev, lesson.id, {}));
+        commitSettledProgress((prev) => updateLessonProgress(prev, lesson.id, {}));
       } catch (e) {
         console.error('Error loading lesson:', e);
         setError(`Failed to load lesson: ${e instanceof Error ? e.message : 'Unknown error'}`);
       }
     },
-    [currentLesson?.id, loadVideo, showVideo, resetVideo, cancelAutoAdvance]
+    [currentLesson?.id, loadVideo, showVideo, resetVideo, cancelAutoAdvance, commitSettledProgress]
   );
 
   // Open a non-video course resource (in-app for PDF/MD/TXT/Folder, system/download for others)
@@ -735,8 +780,13 @@ export function CourseProvider({ children }: { children: ReactNode }) {
   const onVideoEnded = useCallback(() => {
     if (!currentLesson) return;
 
-    // Mark current lesson as complete
-    setProgress((prev) =>
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+
+    // Mark current lesson as complete and recalculate calm watch-time / ETA stats
+    commitSettledProgress((prev) =>
       updateLessonProgress(prev, currentLesson.id, {
         completed: true,
         lastPosition: 0,
@@ -764,7 +814,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
         }, AUTO_ADVANCE_DELAY_MS);
       }
     }
-  }, [currentLesson, autoplay, getAllLessons, selectLesson, clearAutoAdvanceTimer]);
+  }, [currentLesson, autoplay, getAllLessons, selectLesson, clearAutoAdvanceTimer, commitSettledProgress]);
 
   // Toggle autoplay
   const toggleAutoplay = useCallback(() => {
@@ -785,9 +835,12 @@ export function CourseProvider({ children }: { children: ReactNode }) {
 
   // Mark lesson complete/incomplete (updater is pure; the metadata sync
   // effect below reacts to the completed-count change)
-  const markComplete = useCallback((lessonId: string) => {
-    setProgress((prev) => toggleLessonComplete(prev, lessonId));
-  }, []);
+  const markComplete = useCallback(
+    (lessonId: string) => {
+      commitSettledProgress((prev) => toggleLessonComplete(prev, lessonId));
+    },
+    [commitSettledProgress]
+  );
 
   // Mark an entire module complete or incomplete
   const setModuleComplete = useCallback(
@@ -801,24 +854,28 @@ export function CourseProvider({ children }: { children: ReactNode }) {
         .map((l) => l.id);
       const targetIds =
         visibleIds.length > 0 ? visibleIds : mod.lessons.map((l) => l.id);
-      setProgress((prev) => setModuleCompletion(prev, targetIds, completed));
+      commitSettledProgress((prev) =>
+        setModuleCompletion(prev, targetIds, completed)
+      );
     },
-    [course]
+    [course, commitSettledProgress]
   );
 
   // Reset all progress for the current course
   const resetProgress = useCallback(() => {
     if (!course) return;
     cancelAutoAdvance();
-    setProgress(resetCourseProgress(course.name, currentLesson?.id ?? ''));
-  }, [course, currentLesson, cancelAutoAdvance]);
+    commitSettledProgress(
+      resetCourseProgress(course.name, currentLesson?.id ?? '')
+    );
+  }, [course, currentLesson, cancelAutoAdvance, commitSettledProgress]);
 
   // Reload active course progress from localStorage (e.g. after backup import)
   const reloadCourseProgress = useCallback(() => {
     if (!course) return;
     const loaded = loadProgress(course.name);
-    setProgress(loaded ?? createEmptyProgress(course.name));
-  }, [course]);
+    commitSettledProgress(loaded ?? createEmptyProgress(course.name));
+  }, [course, commitSettledProgress]);
 
   // Write portable `.foleyo.json` into the open course folder
   const syncToFolder = useCallback(async () => {
@@ -970,7 +1027,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       if (!courseProgress) {
         courseProgress = createEmptyProgress(courseCache.name);
       }
-      setProgress(courseProgress);
+      commitSettledProgress(courseProgress);
 
       const allLessons = courseCache.modules.flatMap((m) => m.lessons);
       const resumeLesson = allLessons.find((l) => l.id === courseProgress!.lastLessonId) || allLessons[0];
@@ -984,7 +1041,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
     loadFromCache();
 
     return () => { isCancelled = true; };
-  }, [initializeCourse]);
+  }, [initializeCourse, commitSettledProgress]);
 
   const value = useMemo(
     () => ({
@@ -997,6 +1054,8 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       subtitleTracks,
       chapters,
       progress,
+      settledProgress,
+      etaPaceSeconds,
       autoplay,
       autoAdvance,
       pendingSeek,
@@ -1060,6 +1119,8 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       subtitleTracks,
       chapters,
       progress,
+      settledProgress,
+      etaPaceSeconds,
       autoplay,
       autoAdvance,
       pendingSeek,

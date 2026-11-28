@@ -34,6 +34,7 @@ function CourseApp() {
     activeResource,
     closeResource,
     progress,
+    settledProgress,
     activityOpen,
     setActivityOpen,
     isFallbackSession,
@@ -55,13 +56,13 @@ function CourseApp() {
     progress,
     visibleLessons.map((l) => l.id)
   );
-  const watchStats = computeWatchTimeStats(course, progress, lessonDurations);
+  const watchStats = computeWatchTimeStats(course, settledProgress, lessonDurations);
   const currentModule = course?.modules.find(
     (m) => m.id === currentLesson?.moduleId
   );
   const moduleWatchStats = computeModuleWatchTimeStats(
     currentModule,
-    progress,
+    settledProgress,
     lessonDurations,
     overrides.hidden
   );
