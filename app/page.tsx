@@ -7,6 +7,7 @@ import { ThemeProvider } from '@/app/context/theme-context';
 import { Header } from '@/app/components/header';
 import { Sidebar } from '@/app/components/sidebar';
 import { VideoPlayer } from '@/app/components/video-player-wrapper';
+import { CoursePageSkeleton } from '@/app/components/course-skeleton';
 import { HtmlLessonViewer } from '@/app/components/html-lesson-viewer';
 import { ResourceViewer } from '@/app/components/resource-viewer';
 import { WelcomeScreen } from '@/app/components/welcome-screen';
@@ -36,6 +37,9 @@ function CourseApp() {
     activityOpen,
     setActivityOpen,
     isFallbackSession,
+    isRestoringCourse,
+    sidebarOpen,
+    transcriptOpen,
     error,
     hasUnsupportedFormat,
     invalidLink,
@@ -197,6 +201,11 @@ function CourseApp() {
               <VideoPlayer />
             )}
           </>
+        ) : isRestoringCourse ? (
+          <CoursePageSkeleton
+            showSidebar={sidebarOpen}
+            showTranscript={transcriptOpen}
+          />
         ) : (
           <WelcomeScreen />
         )}

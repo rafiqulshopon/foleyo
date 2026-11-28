@@ -58,11 +58,12 @@ import {
   type SubtitleTrack,
   type LessonChapters,
 } from './use-video-loader';
+import type { LessonAudioTrack } from '@/app/lib/audio-tracks';
 import { useDurationScanner } from './use-duration-scanner';
 import { useCourseHistory } from './use-course-history';
 import { LessonDurationsProvider } from './lesson-durations-context';
 
-export type { SubtitleTrack, LessonChapters };
+export type { SubtitleTrack, LessonChapters, LessonAudioTrack };
 
 /** Delay before autoplay advances to the next lesson after a video ends. */
 export const AUTO_ADVANCE_DELAY_MS = 5000;
@@ -88,6 +89,8 @@ interface CourseContextType {
   currentLesson: Lesson | null;
   activeResource: CourseResource | null;
   videoUrl: string | null;
+  videoFile: File | null;
+  audioTracks: LessonAudioTrack[];
   subtitleTracks: SubtitleTrack[];
   chapters: LessonChapters | null;
   progress: CourseProgress;
@@ -103,6 +106,8 @@ interface CourseContextType {
   tourOpen: boolean;
   windowFullscreen: boolean;
   isLoading: boolean;
+  /** True while restoring a course on refresh or scanning a newly opened folder before course data mounts. */
+  isRestoringCourse: boolean;
   error: string | null;
   hasUnsupportedFormat: boolean;
   requiresPermission: boolean;
@@ -156,11 +161,52 @@ export function useCourse() {
 
 const subscribeNoop = () => () => {};
 
+const TRANSCRIPT_OPEN_KEY = 'foleyo_transcript_open';
+const TRANSCRIPT_OPEN_EVENT = 'foleyo_transcript_open_updated';
+
+function readTranscriptOpen(): boolean {
+  try {
+    return localStorage.getItem(TRANSCRIPT_OPEN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeTranscriptOpen(open: boolean) {
+  try {
+    localStorage.setItem(TRANSCRIPT_OPEN_KEY, String(open));
+    window.dispatchEvent(new Event(TRANSCRIPT_OPEN_EVENT));
+  } catch {
+    // storage unavailable
+  }
+}
+
+function subscribeTranscriptOpen(onChange: () => void) {
+  window.addEventListener(TRANSCRIPT_OPEN_EVENT, onChange);
+  window.addEventListener('storage', onChange);
+  return () => {
+    window.removeEventListener(TRANSCRIPT_OPEN_EVENT, onChange);
+    window.removeEventListener('storage', onChange);
+  };
+}
+
 export function CourseProvider({ children }: { children: ReactNode }) {
   const supportsFileSystemAccess = useSyncExternalStore(
     subscribeNoop,
     () => typeof window !== 'undefined' && 'showDirectoryPicker' in window,
     () => true
+  );
+  const transcriptOpen = useSyncExternalStore(
+    subscribeTranscriptOpen,
+    readTranscriptOpen,
+    () => false
+  );
+  const initialHasCourseParam = useSyncExternalStore(
+    subscribeNoop,
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean(new URLSearchParams(window.location.search).get('course')),
+    () => false
   );
 
   const [course, setCourse] = useState<Course | null>(null);
@@ -173,7 +219,6 @@ export function CourseProvider({ children }: { children: ReactNode }) {
   const [autoAdvance, setAutoAdvance] = useState<AutoAdvance | null>(null);
   const [pendingSeek, setPendingSeek] = useState<PendingSeek | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
@@ -181,6 +226,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
   const [tourOpen, setTourOpen] = useState(false);
   const [windowFullscreen, setWindowFullscreen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [cacheRestoreDone, setCacheRestoreDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasUnsupportedFormat, setHasUnsupportedFormat] = useState(false);
   const [requiresPermission, setRequiresPermission] = useState(false);
@@ -189,10 +235,28 @@ export function CourseProvider({ children }: { children: ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<FolderSyncStatus>('idle');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
+  const isRestoringCourse =
+    !course &&
+    !invalidLink &&
+    (isLoading || (initialHasCourseParam && !cacheRestoreDone));
+
   // Video/subtitle blob-URL lifecycle, background duration scan
-  const { videoUrl, subtitleTracks, chapters, loadVideo, showVideo, resetVideo } =
-    useVideoLoader();
-  const { lessonDurations, setLessonDuration } = useDurationScanner(course);
+  const {
+    videoUrl,
+    videoFile,
+    audioTracks,
+    subtitleTracks,
+    chapters,
+    loadVideo,
+    showVideo,
+    resetVideo,
+  } = useVideoLoader();
+  const {
+    lessonDurations,
+    setLessonDuration,
+    isScanningDurations,
+    isModuleScanning,
+  } = useDurationScanner(course, !requiresPermission, currentLesson?.moduleId);
 
   // Track current directory handle for saving to recent courses
   const dirHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
@@ -368,7 +432,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       if (resumeLesson) {
         if (getLessonKind(resumeLesson) === 'video') {
           const url = await loadVideo(resumeLesson);
-          showVideo(url);
+          if (url) showVideo(url);
         } else {
           resetVideo();
         }
@@ -578,6 +642,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       try {
         if (getLessonKind(lesson) === 'video') {
           const url = await loadVideo(lesson);
+          if (!url) return;
           showVideo(url);
         } else {
           resetVideo();
@@ -713,9 +778,9 @@ export function CourseProvider({ children }: { children: ReactNode }) {
     setSidebarOpen((prev) => !prev);
   }, []);
 
-  // Toggle transcript panel
+  // Toggle transcript panel (persisted in localStorage across refreshes)
   const toggleTranscript = useCallback(() => {
-    setTranscriptOpen((prev) => !prev);
+    writeTranscriptOpen(!readTranscriptOpen());
   }, []);
 
   // Mark lesson complete/incomplete (updater is pure; the metadata sync
@@ -854,7 +919,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
         setRequiresPermission(false);
         if (currentLesson && getLessonKind(currentLesson) === 'video') {
           const url = await loadVideo(currentLesson);
-          showVideo(url);
+          if (url) showVideo(url);
         }
       }
     } catch (e) {
@@ -880,6 +945,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
 
       if (!dirHandle || !courseCache) {
         setInvalidLink(true);
+        setCacheRestoreDone(true);
         setIsLoading(false);
         return;
       }
@@ -887,6 +953,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       const status = await checkHandlePermission(courseParam!);
       if (status === 'granted') {
         await initializeCourse(dirHandle, courseCache);
+        setCacheRestoreDone(true);
         setIsLoading(false);
         return;
       }
@@ -910,6 +977,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
 
       setCurrentLesson(resumeLesson);
       setRequiresPermission(true);
+      setCacheRestoreDone(true);
       setIsLoading(false);
     }
 
@@ -924,6 +992,8 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       currentLesson,
       activeResource,
       videoUrl,
+      videoFile,
+      audioTracks,
       subtitleTracks,
       chapters,
       progress,
@@ -939,6 +1009,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       tourOpen,
       windowFullscreen,
       isLoading,
+      isRestoringCourse,
       error,
       hasUnsupportedFormat,
       requiresPermission,
@@ -984,6 +1055,8 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       currentLesson,
       activeResource,
       videoUrl,
+      videoFile,
+      audioTracks,
       subtitleTracks,
       chapters,
       progress,
@@ -999,6 +1072,7 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       tourOpen,
       windowFullscreen,
       isLoading,
+      isRestoringCourse,
       error,
       hasUnsupportedFormat,
       requiresPermission,
@@ -1046,6 +1120,8 @@ export function CourseProvider({ children }: { children: ReactNode }) {
       <LessonDurationsProvider
         lessonDurations={lessonDurations}
         setLessonDuration={setLessonDuration}
+        isScanningDurations={isScanningDurations}
+        isModuleScanning={isModuleScanning}
       >
         {children}
       </LessonDurationsProvider>

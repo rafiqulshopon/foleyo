@@ -235,6 +235,27 @@ html[data-theme="light"] .theme-icon-sun { display: none; }
   animation: confettiFall 1.8s ease-out forwards;
 }
 
+/* Subtle shimmer skeleton — adapts automatically to dark and light themes */
+@keyframes skeletonShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--theme-surface-hover) 25%,
+    var(--theme-border) 50%,
+    var(--theme-surface-hover) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.6s ease-in-out infinite;
+}
+
 /* ──────────────────────────────────────────────
    Reduced motion — disable animation app-wide
    ────────────────────────────────────────────── */

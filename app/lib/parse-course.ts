@@ -5,8 +5,10 @@ import {
   Lesson,
   VIDEO_EXTENSIONS,
   SUBTITLE_EXTENSIONS,
+  AUDIO_EXTENSIONS,
   CHAPTER_TEXT_EXTENSIONS,
   SubtitleInfo,
+  ExternalAudioInfo,
   ChapterSource,
   isHtmlFile,
   classifyResourceFile,
@@ -114,6 +116,11 @@ export function cleanTitle(filename: string, stripExtension: boolean = false): s
 function isVideoFile(filename: string): boolean {
   const lower = filename.toLowerCase();
   return VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function isAudioFile(filename: string): boolean {
+  const lower = filename.toLowerCase();
+  return AUDIO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 function isInternalFile(filename: string): boolean {
@@ -404,6 +411,7 @@ export async function parseCourseDirectory(
     combinedLessons.sort((a, b) => sortByName(a.name, b.name));
 
     const lessons: Lesson[] = [];
+    const consumedSidecarAudio = new Set<string>();
 
     for (let j = 0; j < combinedLessons.length; j++) {
       const item = combinedLessons[j];
@@ -441,6 +449,27 @@ export async function parseCourseDirectory(
         .filter((sub) => sub.language.toLowerCase() !== 'chapters');
 
       const subtitles: SubtitleInfo[] = dedupeSubtitles(rawSubtitles);
+
+      // Pair sidecar external audio tracks named `<videoBase>.<lang>.<audioExt>`
+      // (requiring a non-empty language/label segment so untagged `<base>.mp3`
+      // podcast downloads remain normal module resources).
+      const audioFiles: ExternalAudioInfo[] = [];
+      for (const file of resourceFiles) {
+        if (!isAudioFile(file.name)) continue;
+        if (!file.name.startsWith(baseName + '.')) continue;
+        const lastDot = file.name.lastIndexOf('.');
+        if (lastDot <= baseName.length) continue;
+        const tag = file.name.slice(baseName.length + 1, lastDot).trim();
+        if (!tag) continue;
+        consumedSidecarAudio.add(file.name);
+        audioFiles.push({
+          language: tag,
+          fileName: file.name,
+          fileHandle: file.handle,
+        });
+      }
+      audioFiles.sort((a, b) => sortByName(a.fileName, b.fileName));
+
       const chapters = findChapterSource(baseName, subtitleFiles, textFiles);
 
       lessons.push({
@@ -453,11 +482,16 @@ export async function parseCourseDirectory(
         localIndex: j,
         kind: 'video',
         subtitles: subtitles.length > 0 ? subtitles : undefined,
+        ...(audioFiles.length > 0 ? { audioFiles } : {}),
         ...(chapters ? { chapters } : {}),
       });
     }
 
-    const resources = buildResources(moduleId, resourceFiles, resourceDirs);
+    const remainingResources =
+      consumedSidecarAudio.size > 0
+        ? resourceFiles.filter((f) => !consumedSidecarAudio.has(f.name))
+        : resourceFiles;
+    const resources = buildResources(moduleId, remainingResources, resourceDirs);
 
     modules.push({
       id: moduleId,

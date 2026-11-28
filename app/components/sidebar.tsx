@@ -22,6 +22,7 @@ import {
   type LessonOverrides,
 } from '@/app/lib/lesson-overrides';
 import { FOCUS_RING } from '@/app/components/focus-ring';
+import { Skeleton } from '@/app/components/course-skeleton';
 import {
   getLessonKind,
   hasCodecRisk,
@@ -163,7 +164,8 @@ function ModuleItem({
     setModuleComplete,
     hideLesson,
   } = useCourse();
-  const { lessonDurations } = useLessonDurations();
+  const { lessonDurations, isModuleScanning } = useLessonDurations();
+  const moduleScanning = isModuleScanning(module.id);
   const [expanded, setExpanded] = useState(true);
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
@@ -286,12 +288,16 @@ function ModuleItem({
                   style={{ width: `${stats.percentage}%` }}
                 />
               </div>
-              <span className="text-[10px] text-foreground-subtle whitespace-nowrap">
-                {stats.completed}/{stats.total}
-                {moduleWatchStats.totalSeconds > 0 &&
-                  moduleWatchStats.remainingSeconds > 0 && (
-                    <span> · {formatDuration(moduleWatchStats.remainingSeconds)} left</span>
-                  )}
+              <span className="text-[10px] text-foreground-subtle whitespace-nowrap inline-flex items-center gap-1">
+                <span>
+                  {stats.completed}/{stats.total}
+                </span>
+                {moduleScanning ? (
+                  <Skeleton className="h-2.5 w-11 rounded-full" />
+                ) : moduleWatchStats.totalSeconds > 0 &&
+                  moduleWatchStats.remainingSeconds > 0 ? (
+                  <span> · {formatDuration(moduleWatchStats.remainingSeconds)} left</span>
+                ) : null}
               </span>
             </div>
           </div>

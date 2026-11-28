@@ -11,6 +11,7 @@ import {
 import {
   MediaPlayer,
   MediaProvider,
+  Menu,
   Tooltip,
   Track,
   useMediaRemote,
@@ -20,6 +21,7 @@ import {
 import {
   DefaultVideoLayout,
   defaultLayoutIcons,
+  useDefaultLayoutContext,
 } from "@vidstack/react/player/layouts/default";
 import "@vidstack/react/player/styles/default/theme.css";
 import "@vidstack/react/player/styles/default/layouts/video.css";
@@ -58,6 +60,8 @@ import {
   readCaptionPreference,
   saveCaptionPreference,
 } from "@/app/lib/subtitles";
+import type { LessonAudioTrack } from "@/app/lib/audio-tracks";
+import { useAudioTrackController } from "@/app/lib/use-audio-track-controller";
 import { chaptersToCues } from "@/app/lib/chapters";
 import { formatDuration } from "@/app/lib/time";
 import {
@@ -79,6 +83,7 @@ import {
   type LoopRange,
 } from "@/app/components/playback-toolbar";
 import { TranscriptPanel } from "@/app/components/transcript-panel";
+import { Skeleton } from "@/app/components/course-skeleton";
 import { FOCUS_RING } from "@/app/components/focus-ring";
 import {
   CODEC_WARNING,
@@ -93,6 +98,8 @@ export function VideoPlayer() {
   const {
     currentLesson,
     videoUrl,
+    videoFile,
+    audioTracks,
     progress,
     markComplete,
     updatePosition,
@@ -115,7 +122,8 @@ export function VideoPlayer() {
     toggleWindowFullscreen,
     exitWindowFullscreen,
   } = useCourse();
-  const { lessonDurations, setLessonDuration } = useLessonDurations();
+  const { lessonDurations, setLessonDuration, isModuleScanning } =
+    useLessonDurations();
 
   const playerRef = useRef<MediaPlayerInstance>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
@@ -331,6 +339,30 @@ export function VideoPlayer() {
     [subtitleTracks],
   );
 
+  // Dual / multi-audio track switching and per-course + global persistence
+  const {
+    activeTrack: activeAudioTrack,
+    activeTrackId: activeAudioTrackId,
+    isSwitchingAudio,
+    isPreparingAlternateAudio,
+    audioSwitchError,
+    dismissAudioError,
+    selectAudioTrack,
+    handleProviderChange,
+    hasExternalSilencer,
+  } = useAudioTrackController({
+    playerRef,
+    videoUrl,
+    videoFile,
+    audioTracks,
+    courseName: course?.name,
+    savedPreference: courseSettings.audioPreference,
+    volume,
+    muted,
+    playbackRate,
+    isVideoReady: isReady,
+  });
+
   // Build chapter cues for text/description chapter files once duration is known
   const chapterCues = useMemo(() => {
     if (chapters?.kind !== "list" || videoDuration <= 0) return [];
@@ -536,7 +568,7 @@ export function VideoPlayer() {
     const player = playerRef.current;
     if (!player) return;
     player.currentTime = time;
-    playerContainerRef.current?.focus();
+    playerContainerRef.current?.focus({ preventScroll: true });
   }, []);
 
   const handleBookmarkDoneEditing = useCallback(() => {
@@ -588,6 +620,16 @@ export function VideoPlayer() {
 
   const layoutSlots = useMemo(
     () => ({
+      beforeSettingsMenu:
+        audioTracks.length > 1 ? (
+          <AudioTrackMenu
+            tracks={audioTracks}
+            activeTrackId={activeAudioTrackId}
+            activeLabel={activeAudioTrack?.label ?? "Default"}
+            isSwitching={isSwitchingAudio}
+            onSelect={selectAudioTrack}
+          />
+        ) : undefined,
       beforeFullscreenButton: (
         <MonitorFullscreenButton
           active={isNativeFullscreen}
@@ -602,6 +644,11 @@ export function VideoPlayer() {
       ),
     }),
     [
+      audioTracks,
+      activeAudioTrackId,
+      activeAudioTrack?.label,
+      isSwitchingAudio,
+      selectAudioTrack,
       isNativeFullscreen,
       handleToggleNativeFullscreen,
       windowFullscreen,
@@ -869,14 +916,22 @@ export function VideoPlayer() {
               <p className="text-xs text-foreground-subtle font-medium uppercase tracking-wider">
                 {currentModule?.title}
               </p>
-              {moduleWatchStats.totalSeconds > 0 && (
+              {isModuleScanning(currentModule?.id) ? (
+                <span
+                  className="inline-flex items-center gap-1.5"
+                  aria-label="Calculating module duration"
+                >
+                  <span className="text-[11px] font-mono text-foreground-muted">·</span>
+                  <Skeleton className="h-3 w-24 rounded-full" />
+                </span>
+              ) : moduleWatchStats.totalSeconds > 0 ? (
                 <span className="text-[11px] font-mono text-foreground-muted">
                   ·{" "}
                   {moduleWatchStats.remainingSeconds > 0
                     ? `${formatDuration(moduleWatchStats.remainingSeconds)} left in module`
                     : "Module done"}
                 </span>
-              )}
+              ) : null}
             </div>
             <h1 className="text-xl font-semibold text-foreground">
               {getDisplayTitle(currentLesson, lessonOverrides)}
@@ -996,11 +1051,16 @@ export function VideoPlayer() {
               </div>
             </div>
           ) : !videoUrl ? (
-            <div className="absolute inset-0 flex items-center justify-center bg-black">
-              <div
-                className="w-10 h-10 rounded-full border-2 border-white/20 border-t-white animate-spin"
-                aria-hidden="true"
-              />
+            <div className="absolute inset-0 flex items-center justify-center bg-surface">
+              <Skeleton className="w-full h-full rounded-none opacity-60" />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-12 h-12 rounded-full bg-black/50 backdrop-blur-xs border border-white/15 flex items-center justify-center">
+                  <div
+                    className="w-6 h-6 rounded-full border-2 border-white/25 border-t-white animate-spin"
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
               <span className="sr-only">Loading video…</span>
             </div>
           ) : (
@@ -1008,6 +1068,7 @@ export function VideoPlayer() {
               ref={playerRef}
               src={videoMimeType ? { src: videoUrl, type: videoMimeType } : videoUrl}
               crossOrigin=""
+              onProviderChange={handleProviderChange}
               onTimeUpdate={handleTimeUpdate}
               onDurationChange={handleDurationChange}
               onCanPlay={handleCanPlay}
@@ -1022,7 +1083,7 @@ export function VideoPlayer() {
               playbackRate={playbackRate}
               volume={volume}
               muted={muted}
-              autoPlay
+              autoPlay={!isPreparingAlternateAudio}
               className="w-full h-full"
               keyTarget="player"
               keyShortcuts={keyShortcuts}
@@ -1062,9 +1123,28 @@ export function VideoPlayer() {
                 icons={defaultLayoutIcons}
                 thumbnails={seekThumbnails}
                 playbackRates={playbackRateOptions(playbackRate)}
+                noAudioGain={hasExternalSilencer}
                 slots={layoutSlots}
               />
             </MediaPlayer>
+          )}
+
+          {/* Subtle pill shown if an alternate audio track takes a moment to extract */}
+          {isSwitchingAudio && !hasMediaError && (
+            <div
+              className="pointer-events-none absolute top-3 right-3 z-20 flex items-center gap-2 rounded-full bg-black/75 border border-white/15 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-xs"
+              role="status"
+              aria-live="polite"
+            >
+              <span
+                className="w-3 h-3 rounded-full border-2 border-white/30 border-t-white animate-spin"
+                aria-hidden="true"
+              />
+              <span>
+                Switching audio
+                {activeAudioTrack ? ` to ${activeAudioTrack.label}` : ""}…
+              </span>
+            </div>
           )}
 
           {/* Codec / playback error overlay with tailored ffmpeg commands */}
@@ -1273,12 +1353,33 @@ export function VideoPlayer() {
           </div>
         )}
 
-        {/* Per-course speed, intro/outro skip, A–B loop, and shortcuts */}
+        {/* Audio track decode error notice (e.g. AC-3 / DTS alternate track) */}
+        {audioSwitchError && (
+          <div
+            className="mt-4 px-4 py-3 rounded-xl bg-warning/10 border border-warning/20 text-warning text-xs flex items-start justify-between gap-3"
+            role="alert"
+          >
+            <span>{audioSwitchError}</span>
+            <button
+              type="button"
+              onClick={dismissAudioError}
+              className="shrink-0 font-mono text-[11px] underline hover:opacity-80"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Per-course speed, audio language, intro/outro skip, A–B loop, and shortcuts */}
         {course && (
           <PlaybackToolbar
             courseName={course.name}
             playbackRate={playbackRate}
             onRateChange={handleToolbarRateChange}
+            audioTracks={audioTracks}
+            activeAudioTrackId={activeAudioTrackId}
+            isSwitchingAudio={isSwitchingAudio}
+            onAudioTrackChange={selectAudioTrack}
             introSkip={introSkip}
             outroSkip={outroSkip}
             onIntroSkipChange={handleIntroSkipChange}
@@ -1473,7 +1574,7 @@ export function VideoPlayer() {
           </div>
 
           {showTranscriptPanel && (
-            <div className="w-full lg:w-84 xl:w-96 shrink-0">
+            <div className="w-full lg:w-84 xl:w-96 shrink-0 lg:sticky lg:top-6">
               <TranscriptPanel
                 tracks={subtitleTracks}
                 currentTime={currentTime}
@@ -1671,5 +1772,105 @@ function MonitorFullscreenButton({
         {label} (Shift+F)
       </Tooltip.Content>
     </Tooltip.Root>
+  );
+}
+
+/**
+ * In-player audio language switcher rendered on the control bar (works in
+ * normal view, Fill Window, and Monitor Fullscreen) whenever a video has
+ * multiple embedded or sidecar audio tracks.
+ */
+function AudioTrackMenu({
+  tracks,
+  activeTrackId,
+  activeLabel,
+  isSwitching,
+  onSelect,
+}: {
+  tracks: LessonAudioTrack[];
+  activeTrackId: string | null;
+  activeLabel: string;
+  isSwitching: boolean;
+  onSelect: (trackId: string) => void;
+}) {
+  const { isSmallLayout, menuGroup } = useDefaultLayoutContext();
+  const side = menuGroup === "top" || isSmallLayout ? "bottom" : "top";
+  const placement = `${side} end` as const;
+  const offset = !isSmallLayout && menuGroup === "bottom" ? 26 : 0;
+  const RadioCheckIcon = defaultLayoutIcons.Menu.RadioCheck;
+
+  return (
+    <Menu.Root className="vds-audio-track-switcher vds-menu">
+      <Tooltip.Root>
+        <Tooltip.Trigger asChild>
+          <Menu.Button
+            className="vds-menu-button vds-button"
+            aria-label={`Audio language: ${activeLabel}`}
+          >
+            {isSwitching ? (
+              <svg
+                className="vds-icon animate-spin"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" strokeOpacity="0.25" />
+                <path d="M21 12a9 9 0 0 0-9-9" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg
+                className="vds-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+                <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z" />
+                <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+              </svg>
+            )}
+          </Menu.Button>
+        </Tooltip.Trigger>
+        <Tooltip.Content className="vds-tooltip-content" placement={placement}>
+          Audio: {activeLabel}
+        </Tooltip.Content>
+      </Tooltip.Root>
+      <Menu.Content
+        className="vds-menu-items"
+        placement={placement}
+        offset={offset}
+      >
+        <Menu.RadioGroup
+          className="vds-audio-radio-group vds-radio-group"
+          value={activeTrackId ?? tracks[0]?.id ?? ""}
+          onChange={(value) => {
+            if (value && value !== activeTrackId) onSelect(value);
+          }}
+        >
+          {tracks.map((track) => (
+            <Menu.Radio
+              key={track.id}
+              className="vds-audio-radio vds-radio"
+              value={track.id}
+              onSelect={() => {
+                if (track.id !== activeTrackId) onSelect(track.id);
+              }}
+            >
+              <RadioCheckIcon className="vds-icon" />
+              <span className="vds-radio-label">{track.label}</span>
+              {track.source === "external" && (
+                <span className="vds-radio-hint">External</span>
+              )}
+            </Menu.Radio>
+          ))}
+        </Menu.RadioGroup>
+      </Menu.Content>
+    </Menu.Root>
   );
 }

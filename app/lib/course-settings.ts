@@ -1,5 +1,15 @@
 import { createJsonStore } from '@/app/lib/local-store';
 
+/** Preferred audio track remembered per course (and globally as a fallback). */
+export interface AudioTrackPreference {
+  /** Normalized ISO 639-1 / BCP-47 language code (e.g. 'en', 'hi', 'es'), if known. */
+  language?: string;
+  /** Track label/name used to disambiguate same-language or untagged tracks. */
+  label?: string;
+  /** 0-based track index fallback when videos lack language metadata. */
+  index?: number;
+}
+
 /** Per-course playback preferences. */
 export interface CourseSettings {
   /** Seconds to skip at the start of every lesson. */
@@ -8,6 +18,8 @@ export interface CourseSettings {
   outroSkip?: number;
   /** Playback speed remembered for this course. */
   playbackRate?: number;
+  /** Preferred audio language / track remembered for this course. */
+  audioPreference?: AudioTrackPreference;
 }
 
 const EMPTY: CourseSettings = {};

@@ -8,6 +8,11 @@ import {
   type SubtitleCue,
 } from '@/app/lib/subtitles';
 import { parseChapterText, type Chapter } from '@/app/lib/chapters';
+import {
+  buildLessonAudioTracks,
+  inspectEmbeddedAudioTracks,
+  type LessonAudioTrack,
+} from '@/app/lib/audio-tracks';
 import type { ChapterSource, Lesson } from '@/app/types';
 
 export interface SubtitleTrack {
@@ -42,15 +47,20 @@ async function loadChapters(source: ChapterSource): Promise<LessonChapters | nul
  */
 export function useVideoLoader() {
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [audioTracks, setAudioTracks] = useState<LessonAudioTrack[]>([]);
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
   const [chapters, setChapters] = useState<LessonChapters | null>(null);
   const currentUrlRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const revokeUrl = useCallback(() => {
     if (currentUrlRef.current) {
       URL.revokeObjectURL(currentUrlRef.current);
       currentUrlRef.current = null;
     }
+    setVideoFile(null);
+    setAudioTracks([]);
     setSubtitleTracks((prev) => {
       prev.forEach((track) => URL.revokeObjectURL(track.src));
       return [];
@@ -65,51 +75,71 @@ export function useVideoLoader() {
   useEffect(() => () => revokeUrl(), [revokeUrl]);
 
   /**
-   * Revoke the previous URLs, load the lesson's video file and subtitles,
-   * and return the new video object URL.
+   * Revoke the previous URLs, load the lesson's video file, audio track metadata,
+   * subtitles, and chapters, and return the new video object URL.
    */
   const loadVideo = useCallback(
     async (lesson: Lesson): Promise<string> => {
+      const seq = ++loadSeqRef.current;
       revokeUrl();
       const file = await lesson.fileHandle.getFile();
+      if (loadSeqRef.current !== seq) return '';
+
       const url = URL.createObjectURL(file);
       currentUrlRef.current = url;
 
-      if (lesson.subtitles && lesson.subtitles.length > 0) {
-        try {
-          // Deduplicate to handle courses cached before subtitle dedup existed
-          const uniqueSubtitles = dedupeSubtitles(lesson.subtitles);
-
-          const tracks = await Promise.all(
-            uniqueSubtitles.map(async (sub) => {
-              const { src, cues } = await loadSubtitleWithCues(
-                sub.fileHandle,
-                sub.format
-              );
-              return {
-                src,
-                language: sub.language,
-                label: getSubtitleLabel(sub.language),
-                cues,
-              };
+      // Inspect embedded audio tracks (header-only via BlobSource, ~5ms),
+      // subtitles, and chapters in parallel so audio track choices are known
+      // on the very first render of the new video.
+      const [embeddedAudio, loadedSubtitles, loadedChapters] = await Promise.all([
+        inspectEmbeddedAudioTracks(file).catch((e) => {
+          console.error('Failed to inspect audio tracks', e);
+          return [] as LessonAudioTrack[];
+        }),
+        lesson.subtitles && lesson.subtitles.length > 0
+          ? (async () => {
+              try {
+                // Deduplicate to handle courses cached before subtitle dedup existed
+                const uniqueSubtitles = dedupeSubtitles(lesson.subtitles!);
+                return await Promise.all(
+                  uniqueSubtitles.map(async (sub) => {
+                    const { src, cues } = await loadSubtitleWithCues(
+                      sub.fileHandle,
+                      sub.format
+                    );
+                    return {
+                      src,
+                      language: sub.language,
+                      label: getSubtitleLabel(sub.language),
+                      cues,
+                    };
+                  })
+                );
+              } catch (e) {
+                console.error('Failed to load subtitles', e);
+                return [] as SubtitleTrack[];
+              }
+            })()
+          : Promise.resolve([] as SubtitleTrack[]),
+        lesson.chapters
+          ? loadChapters(lesson.chapters).catch((e) => {
+              console.error('Failed to load chapters', e);
+              return null;
             })
-          );
-          setSubtitleTracks(tracks);
-        } catch (e) {
-          console.error('Failed to load subtitles', e);
-          setSubtitleTracks([]);
-        }
-      } else {
-        setSubtitleTracks([]);
+          : Promise.resolve(null),
+      ]);
+
+      if (loadSeqRef.current !== seq) {
+        URL.revokeObjectURL(url);
+        loadedSubtitles.forEach((t) => URL.revokeObjectURL(t.src));
+        if (loadedChapters?.kind === 'vtt') URL.revokeObjectURL(loadedChapters.src);
+        return '';
       }
 
-      if (lesson.chapters) {
-        try {
-          setChapters(await loadChapters(lesson.chapters));
-        } catch (e) {
-          console.error('Failed to load chapters', e);
-        }
-      }
+      setVideoFile(file);
+      setAudioTracks(buildLessonAudioTracks(embeddedAudio, lesson.audioFiles));
+      setSubtitleTracks(loadedSubtitles);
+      setChapters(loadedChapters);
 
       return url;
     },
@@ -118,12 +148,15 @@ export function useVideoLoader() {
 
   /** Drop all URLs and clear the video URL (course close). */
   const resetVideo = useCallback(() => {
+    loadSeqRef.current++;
     revokeUrl();
     setVideoUrl(null);
   }, [revokeUrl]);
 
   return {
     videoUrl,
+    videoFile,
+    audioTracks,
     subtitleTracks,
     chapters,
     loadVideo,

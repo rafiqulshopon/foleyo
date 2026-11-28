@@ -54,20 +54,31 @@ describe('bookmarks', () => {
 });
 
 describe('course-settings', () => {
-  it('persists introSkip, outroSkip, and playbackRate per course', () => {
+  it('persists introSkip, outroSkip, playbackRate, and audioPreference per course', () => {
     const { result } = renderHook(() => useCourseSettings('Course A'));
     expect(result.current).toEqual({});
 
     act(() => {
-      updateCourseSettings('Course A', { introSkip: 8, playbackRate: 1.15 });
+      updateCourseSettings('Course A', {
+        introSkip: 8,
+        playbackRate: 1.15,
+        audioPreference: { language: 'en', label: 'English', index: 1 },
+      });
     });
-    expect(result.current).toEqual({ introSkip: 8, playbackRate: 1.15 });
+    expect(result.current).toEqual({
+      introSkip: 8,
+      playbackRate: 1.15,
+      audioPreference: { language: 'en', label: 'English', index: 1 },
+    });
     expect(readCourseSettings('Course B')).toEqual({});
 
     act(() => {
       updateCourseSettings('Course A', { introSkip: undefined });
     });
-    expect(result.current).toEqual({ playbackRate: 1.15 });
+    expect(result.current).toEqual({
+      playbackRate: 1.15,
+      audioPreference: { language: 'en', label: 'English', index: 1 },
+    });
   });
 
   it('sanitizes skip seconds', () => {

@@ -5,6 +5,10 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react';
 interface LessonDurationsContextType {
   lessonDurations: Record<string, number>;
   setLessonDuration: (lessonId: string, duration: number) => void;
+  /** True while background video duration scanning is still calculating course totals. */
+  isScanningDurations: boolean;
+  /** True while a specific module still has unscanned video durations. */
+  isModuleScanning: (moduleId: string | undefined) => boolean;
 }
 
 const LessonDurationsContext = createContext<LessonDurationsContextType | null>(
@@ -14,17 +18,24 @@ const LessonDurationsContext = createContext<LessonDurationsContextType | null>(
 /**
  * Lesson durations live in their own tiny context so background-scan batches
  * (and the player's metadata reports) don't invalidate the main course
- * context's memoized value. Consumers: header (watch-time stats), video
- * player (reports durations).
+ * context's memoized value. Consumers: header (watch-time stats), sidebar,
+ * and video player.
  */
 export function LessonDurationsProvider({
   lessonDurations,
   setLessonDuration,
+  isScanningDurations,
+  isModuleScanning,
   children,
 }: LessonDurationsContextType & { children: ReactNode }) {
   const value = useMemo(
-    () => ({ lessonDurations, setLessonDuration }),
-    [lessonDurations, setLessonDuration]
+    () => ({
+      lessonDurations,
+      setLessonDuration,
+      isScanningDurations,
+      isModuleScanning,
+    }),
+    [lessonDurations, setLessonDuration, isScanningDurations, isModuleScanning]
   );
 
   return (

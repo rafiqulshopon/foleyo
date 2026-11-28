@@ -9,6 +9,7 @@ import {
   formatPlaybackRate,
 } from "@/app/lib/playback-speed";
 import { MAX_SKIP_SECONDS } from "@/app/lib/course-settings";
+import type { LessonAudioTrack } from "@/app/lib/audio-tracks";
 import { formatTimestamp } from "@/app/lib/time";
 import { FOCUS_RING } from "@/app/components/focus-ring";
 
@@ -42,6 +43,10 @@ export function PlaybackToolbar({
   courseName,
   playbackRate,
   onRateChange,
+  audioTracks = [],
+  activeAudioTrackId = null,
+  isSwitchingAudio = false,
+  onAudioTrackChange,
   introSkip,
   outroSkip,
   onIntroSkipChange,
@@ -53,6 +58,10 @@ export function PlaybackToolbar({
   courseName: string;
   playbackRate: number;
   onRateChange: (rate: number) => void;
+  audioTracks?: LessonAudioTrack[];
+  activeAudioTrackId?: string | null;
+  isSwitchingAudio?: boolean;
+  onAudioTrackChange?: (trackId: string) => void;
   introSkip: number;
   outroSkip: number;
   onIntroSkipChange: (seconds: number) => void;
@@ -125,6 +134,37 @@ export function PlaybackToolbar({
             />
           )}
         </div>
+
+        {/* Audio language / track (shown whenever a lesson has multiple audio tracks) */}
+        {audioTracks.length > 1 && onAudioTrackChange && (
+          <div className="flex items-center gap-2">
+            <label htmlFor="audio-track-select" className="font-medium">
+              Audio
+            </label>
+            <select
+              id="audio-track-select"
+              value={activeAudioTrackId ?? audioTracks[0].id}
+              onChange={(e) => onAudioTrackChange(e.target.value)}
+              className={fieldClass}
+              title={`Audio language remembered for ${courseName}`}
+            >
+              {audioTracks.map((track) => (
+                <option key={track.id} value={track.id}>
+                  {track.label}
+                </option>
+              ))}
+            </select>
+            {isSwitchingAudio && (
+              <span
+                className="text-[11px] text-accent animate-pulse"
+                role="status"
+                aria-live="polite"
+              >
+                Switching…
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Intro / outro skip */}
         <SkipField

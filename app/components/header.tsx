@@ -6,6 +6,7 @@ import { useTheme } from '@/app/context/theme-context';
 import { useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { FOCUS_RING } from '@/app/components/focus-ring';
+import { Skeleton } from '@/app/components/course-skeleton';
 import {
   computeModuleWatchTimeStats,
   computeWatchTimeStats,
@@ -98,12 +99,13 @@ export function Header() {
     setBackupOpen,
     setShortcutsOpen,
     supportsFileSystemAccess,
+    isRestoringCourse,
     openFolder,
     openFolderFromFiles,
     closeCourse,
   } = useCourse();
   const fallbackFolderInputRef = useRef<HTMLInputElement>(null);
-  const { lessonDurations } = useLessonDurations();
+  const { lessonDurations, isScanningDurations } = useLessonDurations();
   const overrides = useLessonOverrides(course?.name);
   const watchHistory = useWatchHistory();
 
@@ -212,6 +214,28 @@ export function Header() {
 
       {/* Right side controls */}
       <div className="flex items-center gap-2">
+        {/* Progress skeleton while restoring a course link on refresh */}
+        {!course && isRestoringCourse && (
+          <div
+            className="hidden sm:flex items-center gap-3 mr-1"
+            aria-label="Loading course progress"
+          >
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <Skeleton className="w-32 h-1.5 rounded-full" />
+                <Skeleton className="w-24 h-3 rounded-full" />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Skeleton className="w-3 h-3 rounded-full shrink-0" />
+                <Skeleton className="w-20 h-2.5 rounded-full" />
+                <Skeleton className="w-16 h-2.5 rounded-full" />
+                <Skeleton className="hidden lg:block w-16 h-2.5 rounded-full" />
+                <Skeleton className="hidden xl:block w-20 h-2.5 rounded-full" />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Course info & progress */}
         {course && (
           <>
@@ -236,8 +260,23 @@ export function Header() {
                     {stats.completed} / {stats.total} lessons · {stats.percentage}%
                   </span>
                 </div>
-                {watchStats.totalSeconds > 0 && (
-                  <div className="flex items-center gap-1.5">
+                {isScanningDurations ? (
+                  <div
+                    className="flex items-center gap-1.5 h-4"
+                    aria-label="Calculating watch time"
+                    title="Calculating total course duration…"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-foreground-subtle/60 shrink-0">
+                      <circle cx="12" cy="12" r="10" />
+                      <polyline points="12 6 12 12 16 14" />
+                    </svg>
+                    <Skeleton className="h-2.5 w-20 rounded-full" />
+                    <Skeleton className="h-2.5 w-16 rounded-full" />
+                    <Skeleton className="hidden lg:block h-2.5 w-16 rounded-full" />
+                    <Skeleton className="hidden xl:block h-2.5 w-20 rounded-full" />
+                  </div>
+                ) : watchStats.totalSeconds > 0 ? (
+                  <div className="flex items-center gap-1.5 h-4">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-foreground-subtle shrink-0">
                       <circle cx="12" cy="12" r="10" />
                       <polyline points="12 6 12 12 16 14" />
@@ -262,7 +301,7 @@ export function Header() {
                       )}
                     </span>
                   </div>
-                )}
+                ) : null}
               </div>
             </div>
 

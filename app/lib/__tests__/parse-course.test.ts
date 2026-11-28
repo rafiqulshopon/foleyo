@@ -281,4 +281,23 @@ describe('parseCourseDirectory', () => {
       { name: 'syllabus.pdf', kind: 'pdf' },
     ]);
   });
+
+  it('pairs tagged sidecar audio files with their lesson while keeping untagged/unrelated audio as resources', async () => {
+    const root = new FakeDirHandle('Course');
+    const mod = root.addDir('01_Mod');
+    mod.addFile('01_Intro.mp4');
+    mod.addFile('01_Intro.en.m4a');
+    mod.addFile('01_Intro.hi.mp3');
+    mod.addFile('01_Intro.mp3'); // untagged podcast download stays a resource
+    mod.addFile('background-music.mp3'); // unrelated audio stays a resource
+
+    const course = await parseCourseDirectory(root);
+    const lesson = course.modules[0].lessons[0];
+    expect(lesson.audioFiles?.map((a) => ({ language: a.language, fileName: a.fileName }))).toEqual([
+      { language: 'en', fileName: '01_Intro.en.m4a' },
+      { language: 'hi', fileName: '01_Intro.hi.mp3' },
+    ]);
+    const resourceNames = (course.modules[0].resources ?? []).map((r) => r.name);
+    expect(resourceNames).toEqual(['background-music.mp3', '01_Intro.mp3']);
+  });
 });

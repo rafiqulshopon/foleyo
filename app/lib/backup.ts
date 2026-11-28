@@ -29,6 +29,7 @@ const FOLEYO_UPDATE_EVENTS = [
   'foleyo_course_settings_updated',
   'foleyo_lesson_overrides_updated',
   'foleyo_watch_history_updated',
+  'foleyo_transcript_open_updated',
 ];
 
 /**

@@ -9,6 +9,15 @@ export interface SubtitleInfo {
 }
 
 /**
+ * A sidecar external audio file paired with a video lesson (e.g. `01_Intro.hi.m4a`).
+ */
+export interface ExternalAudioInfo {
+  language: string; // e.g. 'hi', 'en', or raw tag from filename
+  fileName: string;
+  fileHandle: FileSystemFileHandle;
+}
+
+/**
  * A per-lesson chapter source: a WebVTT chapters file (`lesson.chapters.vtt`)
  * or a text/description file with timestamps (`lesson.txt`, `lesson.description`).
  */
@@ -49,6 +58,7 @@ export interface Lesson {
   /** Defaults to 'video' when omitted (backwards compatibility with cached courses). */
   kind?: LessonKind;
   subtitles?: SubtitleInfo[];
+  audioFiles?: ExternalAudioInfo[];
   chapters?: ChapterSource;
 }
 
@@ -96,6 +106,16 @@ export const VIDEO_EXTENSIONS = [
 ] as const;
 
 export const SUBTITLE_EXTENSIONS = ['.srt', '.vtt'] as const;
+
+export const AUDIO_EXTENSIONS = [
+  '.m4a',
+  '.mp3',
+  '.aac',
+  '.ogg',
+  '.opus',
+  '.wav',
+  '.flac',
+] as const;
 
 export const HTML_EXTENSIONS = ['.html', '.htm'] as const;
 
